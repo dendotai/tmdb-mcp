@@ -21,13 +21,12 @@ An [MCP](https://modelcontextprotocol.io) server for managing your [TMDB](https:
 ```text
 [MCP client]  ──OAuth 2.1──  [Worker]  ──TMDB v4 auth──  [themoviedb.org]
                                 │
-                                ├── KV  (oauth state, opaque tokens)
-                                └── Durable Object  (per-session MCP agent)
+                                └── KV  (oauth state, opaque tokens)
 ```
 
 - The worker presents a standard OAuth 2.1 authorization server to MCP clients.
 - On `/authorize`, it requests a TMDB v4 `request_token`, redirects the user to TMDB's approval page, and exchanges the approved token for a v4 `access_token` on `/callback`.
-- The TMDB token is stored only in the per-session props object; clients receive an opaque bearer minted by [@cloudflare/workers-oauth-provider](https://github.com/cloudflare/workers-oauth-provider).
+- The TMDB token is stored encrypted with the login in KV; clients receive an opaque bearer minted by [@cloudflare/workers-oauth-provider](https://github.com/cloudflare/workers-oauth-provider).
 - All TMDB API calls happen server-side.
 
 ## Prerequisites
@@ -44,12 +43,6 @@ cd tmdb-mcp
 bun install
 ```
 
-Create your own KV namespace and replace the `id` in `wrangler.jsonc`:
-
-```sh
-bunx wrangler kv namespace create OAUTH_KV
-```
-
 Set the TMDB application token as a Worker secret:
 
 ```sh
@@ -57,7 +50,7 @@ bunx wrangler secret put TMDB_APP_TOKEN
 # paste your v4 API Read Access Token
 ```
 
-Deploy:
+Deploy. The first deploy creates the KV namespace that holds the logins and writes its `id` into `wrangler.jsonc`:
 
 ```sh
 bun run deploy
