@@ -7,20 +7,6 @@
   "compatibility_flags": [
     "nodejs_compat"
   ],
-  "migrations": [
-    {
-      "tag": "v1",
-      "new_sqlite_classes": [
-        "TMDBAgent"
-      ]
-    },
-    {
-      "tag": "v2",
-      "deleted_classes": [
-        "TMDBAgent"
-      ]
-    }
-  ],
   "kv_namespaces": [
     {
       "binding": "OAUTH_KV"
