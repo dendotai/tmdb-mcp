@@ -44,12 +44,6 @@ cd tmdb-mcp
 bun install
 ```
 
-Create your own KV namespace and replace the `id` in `wrangler.jsonc`:
-
-```sh
-bunx wrangler kv namespace create OAUTH_KV
-```
-
 Set the TMDB application token as a Worker secret:
 
 ```sh
@@ -57,7 +51,7 @@ bunx wrangler secret put TMDB_APP_TOKEN
 # paste your v4 API Read Access Token
 ```
 
-Deploy:
+Deploy. The first deploy creates the KV namespace that holds the logins and writes its `id` into `wrangler.jsonc`:
 
 ```sh
 bun run deploy
