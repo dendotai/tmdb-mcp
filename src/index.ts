@@ -2,163 +2,185 @@ import {
   OAuthProvider,
   type OAuthHelpers,
 } from "@cloudflare/workers-oauth-provider";
-import { McpAgent } from "agents/mcp";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 
 type Props = { tmdbToken: string; accountId: string };
 
-export class TMDBAgent extends McpAgent<Env, {}, Props> {
-  server = new McpServer({
-    name: "tmdb-mcp",
-    version: "0.1.0",
+function createTmdbServer({ tmdbToken, accountId }: Props): McpServer {
+  const server = new McpServer({ name: "tmdb-mcp", version: "0.1.0" });
+
+  const tmdbV4 = async (path: string, init: RequestInit = {}) => {
+    const r = await fetch(`https://api.themoviedb.org/4${path}`, {
+      ...init,
+      headers: {
+        ...(init.headers ?? {}),
+        Authorization: `Bearer ${tmdbToken}`,
+        "Content-Type": "application/json",
+      },
+    });
+    const raw = await r.text();
+    const data = raw ? JSON.parse(raw) : {};
+    if (!r.ok || data.success === false) {
+      throw new Error(`TMDB ${r.status}: ${data.status_message ?? raw}`);
+    }
+    return data;
+  };
+
+  const tmdbV3 = async (path: string) => {
+    const r = await fetch(`https://api.themoviedb.org/3${path}`, {
+      headers: { Authorization: `Bearer ${tmdbToken}` },
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(`TMDB ${r.status}: ${JSON.stringify(data)}`);
+    return data;
+  };
+
+  const asText = (data: unknown) => ({
+    content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
   });
 
-  async init() {
-    const token = () => this.props.tmdbToken;
-    const accountId = () => this.props.accountId;
+  const itemSchema = z.object({
+    media_type: z.enum(["movie", "tv"]),
+    media_id: z.number(),
+  });
 
-    const tmdbV4 = async (path: string, init: RequestInit = {}) => {
-      const r = await fetch(`https://api.themoviedb.org/4${path}`, {
-        ...init,
-        headers: {
-          ...(init.headers ?? {}),
-          Authorization: `Bearer ${token()}`,
-          "Content-Type": "application/json",
-        },
-      });
-      const raw = await r.text();
-      const data = raw ? JSON.parse(raw) : {};
-      if (!r.ok || data.success === false) {
-        throw new Error(`TMDB ${r.status}: ${data.status_message ?? raw}`);
-      }
-      return data;
-    };
+  server.registerTool(
+    "list_lists",
+    {
+      description: "Get all lists for the authenticated TMDB account.",
+    },
+    async () => asText(await tmdbV4(`/account/${accountId}/lists`)),
+  );
 
-    const tmdbV3 = async (path: string) => {
-      const r = await fetch(`https://api.themoviedb.org/3${path}`, {
-        headers: { Authorization: `Bearer ${token()}` },
-      });
-      const data = await r.json();
-      if (!r.ok) throw new Error(`TMDB ${r.status}: ${JSON.stringify(data)}`);
-      return data;
-    };
+  server.registerTool(
+    "get_list",
+    {
+      description: "Get a list with its items.",
+      inputSchema: z.object({
+        list_id: z.number(),
+        page: z.number().default(1),
+      }),
+    },
+    async ({ list_id, page }) =>
+      asText(await tmdbV4(`/list/${list_id}?page=${page}`)),
+  );
 
-    const asText = (data: unknown) => ({
-      content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
-    });
-
-    const itemSchema = z.object({
-      media_type: z.enum(["movie", "tv"]),
-      media_id: z.number(),
-    });
-
-    this.server.tool(
-      "list_lists",
-      "Get all lists for the authenticated TMDB account.",
-      {},
-      async () => asText(await tmdbV4(`/account/${accountId()}/lists`)),
-    );
-
-    this.server.tool(
-      "get_list",
-      "Get a list with its items.",
-      { list_id: z.number(), page: z.number().default(1) },
-      async ({ list_id, page }) =>
-        asText(await tmdbV4(`/list/${list_id}?page=${page}`)),
-    );
-
-    this.server.tool(
-      "create_list",
-      "Create a new list.",
-      {
+  server.registerTool(
+    "create_list",
+    {
+      description: "Create a new list.",
+      inputSchema: z.object({
         name: z.string(),
         description: z.string().optional().default(""),
         iso_639_1: z.string().default("en"),
         public: z.boolean().default(false),
-      },
-      async (args) =>
-        asText(
-          await tmdbV4("/list", { method: "POST", body: JSON.stringify(args) }),
-        ),
-    );
+      }),
+    },
+    async (args) =>
+      asText(
+        await tmdbV4("/list", { method: "POST", body: JSON.stringify(args) }),
+      ),
+  );
 
-    this.server.tool(
-      "update_list",
-      "Update a list's name, description, or public flag.",
-      {
+  server.registerTool(
+    "update_list",
+    {
+      description: "Update a list's name, description, or public flag.",
+      inputSchema: z.object({
         list_id: z.number(),
         name: z.string().optional(),
         description: z.string().optional(),
         public: z.boolean().optional(),
-      },
-      async ({ list_id, ...patch }) =>
-        asText(
-          await tmdbV4(`/list/${list_id}`, {
-            method: "PUT",
-            body: JSON.stringify(patch),
-          }),
-        ),
-    );
+      }),
+    },
+    async ({ list_id, ...patch }) =>
+      asText(
+        await tmdbV4(`/list/${list_id}`, {
+          method: "PUT",
+          body: JSON.stringify(patch),
+        }),
+      ),
+  );
 
-    this.server.tool(
-      "delete_list",
-      "Delete a list.",
-      { list_id: z.number() },
-      async ({ list_id }) =>
-        asText(await tmdbV4(`/list/${list_id}`, { method: "DELETE" })),
-    );
+  server.registerTool(
+    "delete_list",
+    {
+      description: "Delete a list.",
+      inputSchema: z.object({ list_id: z.number() }),
+    },
+    async ({ list_id }) =>
+      asText(await tmdbV4(`/list/${list_id}`, { method: "DELETE" })),
+  );
 
-    this.server.tool(
-      "add_items",
-      "Add items to a list.",
-      { list_id: z.number(), items: z.array(itemSchema) },
-      async ({ list_id, items }) =>
-        asText(
-          await tmdbV4(`/list/${list_id}/items`, {
-            method: "POST",
-            body: JSON.stringify({ items }),
-          }),
-        ),
-    );
+  server.registerTool(
+    "add_items",
+    {
+      description: "Add items to a list.",
+      inputSchema: z.object({
+        list_id: z.number(),
+        items: z.array(itemSchema),
+      }),
+    },
+    async ({ list_id, items }) =>
+      asText(
+        await tmdbV4(`/list/${list_id}/items`, {
+          method: "POST",
+          body: JSON.stringify({ items }),
+        }),
+      ),
+  );
 
-    this.server.tool(
-      "remove_items",
-      "Remove items from a list.",
-      { list_id: z.number(), items: z.array(itemSchema) },
-      async ({ list_id, items }) =>
-        asText(
-          await tmdbV4(`/list/${list_id}/items`, {
-            method: "DELETE",
-            body: JSON.stringify({ items }),
-          }),
-        ),
-    );
+  server.registerTool(
+    "remove_items",
+    {
+      description: "Remove items from a list.",
+      inputSchema: z.object({
+        list_id: z.number(),
+        items: z.array(itemSchema),
+      }),
+    },
+    async ({ list_id, items }) =>
+      asText(
+        await tmdbV4(`/list/${list_id}/items`, {
+          method: "DELETE",
+          body: JSON.stringify({ items }),
+        }),
+      ),
+  );
 
-    this.server.tool(
-      "search_movie",
-      "Search for movies by title. Returns id which can be used as media_id.",
-      { query: z.string(), page: z.number().default(1) },
-      async ({ query, page }) =>
-        asText(
-          await tmdbV3(
-            `/search/movie?query=${encodeURIComponent(query)}&page=${page}`,
-          ),
+  server.registerTool(
+    "search_movie",
+    {
+      description:
+        "Search for movies by title. Returns id which can be used as media_id.",
+      inputSchema: z.object({ query: z.string(), page: z.number().default(1) }),
+    },
+    async ({ query, page }) =>
+      asText(
+        await tmdbV3(
+          `/search/movie?query=${encodeURIComponent(query)}&page=${page}`,
         ),
-    );
+      ),
+  );
 
-    this.server.tool(
-      "search_tv",
-      "Search for TV shows by title. Returns id which can be used as media_id.",
-      { query: z.string(), page: z.number().default(1) },
-      async ({ query, page }) =>
-        asText(
-          await tmdbV3(
-            `/search/tv?query=${encodeURIComponent(query)}&page=${page}`,
-          ),
+  server.registerTool(
+    "search_tv",
+    {
+      description:
+        "Search for TV shows by title. Returns id which can be used as media_id.",
+      inputSchema: z.object({ query: z.string(), page: z.number().default(1) }),
+    },
+    async ({ query, page }) =>
+      asText(
+        await tmdbV3(
+          `/search/tv?query=${encodeURIComponent(query)}&page=${page}`,
         ),
-    );
-  }
+      ),
+  );
+
+  return server;
 }
 
 // Bridges TMDB's custom request_token/approve/access_token dance to OAuth 2.1.
@@ -282,11 +304,30 @@ const tmdbAuthHandler = {
   },
 };
 
-export default new OAuthProvider({
-  apiHandler: TMDBAgent.serve("/mcp") as any,
-  apiRoute: "/mcp",
-  defaultHandler: tmdbAuthHandler as any,
-  authorizeEndpoint: "/authorize",
-  tokenEndpoint: "/token",
-  clientRegistrationEndpoint: "/register",
-});
+const mcpHandler = {
+  fetch(req: Request, env: Env, ctx: ExecutionContext<Props>) {
+    return createMcpHandler(() => createTmdbServer(ctx.props))(req, env, ctx);
+  },
+};
+
+export default {
+  fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const { protocol, host, hostname } = new URL(req.url);
+    // The OAuth library throws on an http address, except on this machine.
+    const scheme =
+      hostname === "localhost" || hostname === "127.0.0.1"
+        ? protocol
+        : "https:";
+    // Built per request, because each deployment has its own hostname and tokens are bound to it.
+    const provider = new OAuthProvider({
+      apiHandler: mcpHandler as any,
+      apiRoute: "/mcp",
+      defaultHandler: tmdbAuthHandler as any,
+      authorizeEndpoint: "/authorize",
+      tokenEndpoint: "/token",
+      clientRegistrationEndpoint: "/register",
+      resourceMetadata: { resource: `${scheme}//${host}/mcp` },
+    });
+    return provider.fetch(req, env, ctx);
+  },
+};

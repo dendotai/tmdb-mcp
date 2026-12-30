@@ -21,13 +21,12 @@ An [MCP](https://modelcontextprotocol.io) server for managing your [TMDB](https:
 ```text
 [MCP client]  ──OAuth 2.1──  [Worker]  ──TMDB v4 auth──  [themoviedb.org]
                                 │
-                                ├── KV  (oauth state, opaque tokens)
-                                └── Durable Object  (per-session MCP agent)
+                                └── KV  (oauth state, opaque tokens)
 ```
 
 - The worker presents a standard OAuth 2.1 authorization server to MCP clients.
 - On `/authorize`, it requests a TMDB v4 `request_token`, redirects the user to TMDB's approval page, and exchanges the approved token for a v4 `access_token` on `/callback`.
-- The TMDB token is stored only in the per-session props object; clients receive an opaque bearer minted by [@cloudflare/workers-oauth-provider](https://github.com/cloudflare/workers-oauth-provider).
+- The TMDB token is stored encrypted with the login in KV; clients receive an opaque bearer minted by [@cloudflare/workers-oauth-provider](https://github.com/cloudflare/workers-oauth-provider).
 - All TMDB API calls happen server-side.
 
 ## Prerequisites
